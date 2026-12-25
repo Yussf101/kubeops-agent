@@ -1,0 +1,47 @@
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# Runtime agent state & logs
+agent/data/
+*.db
+*.db-shm
+*.db-wal
+*.jsonl
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+override.tf
+override.tf.json
+
+# Helm & Kubernetes local artifacts
+charts/**/charts/
+*.tgz
+kubeconfig*
+
+
+# OS & Editor noise
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+scripts/
