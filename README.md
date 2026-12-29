@@ -8,7 +8,7 @@
 
 ## Origin & Evolution
 
-KubeOps Agent evolved from **a hackathon prototype** originally built with Azure DevOps pipelines, mutable virtual machines, static secrets, and Ansible playbooks. It was re-architected solo into a production-grade Kubernetes and DevSecOps platform built on GitHub Actions with keyless Azure OIDC, Terraform-managed AKS Free Tier and ACR Basic, hardened Helm charts with Calico default-deny `NetworkPolicy`, a 10-stage blocking shift-left CI gate, an LLM-assisted control plane governed by deterministic guardrails, and dual-layer FinOps TTL teardown.
+KubeOps Agent evolved from **a hackathon prototype** in the context of HackShield Graduate Hackathon 2026 - SecDojo, originally built with Azure DevOps pipelines, mutable virtual machines, static secrets, and Ansible playbooks. It was re-architected solo into a production-grade Kubernetes and DevSecOps platform built on GitHub Actions with keyless Azure OIDC, Terraform-managed AKS Free Tier and ACR Basic, hardened Helm charts with Calico default-deny `NetworkPolicy`, a 10-stage blocking shift-left CI gate, an LLM-assisted control plane governed by deterministic guardrails, and dual-layer FinOps TTL teardown.
 
 ---
 
