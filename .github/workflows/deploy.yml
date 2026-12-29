@@ -1,0 +1,498 @@
+name: Deploy Application
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Operation to perform"
+        required: true
+        type: choice
+        options:
+          - deploy
+          - destroy
+        default: deploy
+      app_name:
+        description: "Application slug (lowercase DNS label)"
+        required: true
+        type: string
+      team:
+        description: "Owning team slug"
+        required: false
+        type: string
+        default: platform
+      environment:
+        description: "Target environment"
+        required: false
+        type: choice
+        options:
+          - dev
+          - staging
+          - prod
+        default: prod
+      ttl_hours:
+        description: "Auto-expiration TTL in hours (1-72)"
+        required: false
+        type: string
+        default: "2"
+      fault_injection:
+        description: "Manual test only: inject readiness failure to verify targeted rollback"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.app_name }}
+  cancel-in-progress: false
+
+env:
+  HELM_VERSION: "v4.3.3"
+  HELM_SHA256: "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656"
+  KUBECTL_VERSION: "v1.38.0"
+  KUBECTL_SHA256: "1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd"
+  TRIVY_VERSION: "0.77.0"
+  TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+  AKS_RG: ${{ vars.AKS_RG }}
+  AKS_CLUSTER: ${{ vars.AKS_CLUSTER }}
+  ACR_NAME: ${{ vars.ACR_NAME }}
+  INPUT_ACTION: ${{ inputs.action }}
+  INPUT_APP_NAME: ${{ inputs.app_name }}
+  INPUT_TEAM: ${{ inputs.team }}
+  INPUT_ENVIRONMENT: ${{ inputs.environment }}
+  INPUT_TTL_HOURS: ${{ inputs.ttl_hours }}
+  INPUT_FAULT_INJECTION: ${{ inputs.fault_injection }}
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  deploy:
+    name: Build, Scan, Deploy & Verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Validate workflow inputs and repository variables
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$INPUT_ACTION" in
+            deploy|destroy) ;;
+            *)
+              echo "ERROR: invalid action '$INPUT_ACTION' (expected deploy or destroy)" >&2
+              exit 2
+              ;;
+          esac
+
+          if [[ ! "$INPUT_APP_NAME" =~ ^[a-z][a-z0-9-]{1,22}[a-z0-9]$ ]]; then
+            echo "ERROR: invalid app_name '$INPUT_APP_NAME' (must match ^[a-z][a-z0-9-]{1,22}[a-z0-9]$)" >&2
+            exit 2
+          fi
+
+          if [[ ! "$INPUT_TEAM" =~ ^[a-z0-9][a-z0-9_-]{0,38}[a-z0-9]$ ]]; then
+            echo "ERROR: invalid team '$INPUT_TEAM' (must match ^[a-z0-9][a-z0-9_-]{0,38}[a-z0-9]$)" >&2
+            exit 2
+          fi
+
+          case "$INPUT_ENVIRONMENT" in
+            dev|staging|prod) ;;
+            *)
+              echo "ERROR: invalid environment '$INPUT_ENVIRONMENT' (expected dev, staging, or prod)" >&2
+              exit 2
+              ;;
+          esac
+
+          if [[ ! "$INPUT_TTL_HOURS" =~ ^[0-9]+$ ]] || (( INPUT_TTL_HOURS < 1 || INPUT_TTL_HOURS > 72 )); then
+            echo "ERROR: invalid ttl_hours '$INPUT_TTL_HOURS' (must be integer 1..72)" >&2
+            exit 2
+          fi
+
+          case "$INPUT_FAULT_INJECTION" in
+            true|false) ;;
+            *)
+              echo "ERROR: invalid fault_injection '$INPUT_FAULT_INJECTION' (expected true or false)" >&2
+              exit 2
+              ;;
+          esac
+
+          for var_name in AKS_RG AKS_CLUSTER ACR_NAME; do
+            if [[ -z "${!var_name:-}" ]]; then
+              echo "ERROR: repository variable '${var_name}' is required." >&2
+              exit 2
+            fi
+          done
+
+          if [[ ! "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: unexpected image tag format '$IMAGE_TAG'" >&2
+            exit 2
+          fi
+
+          echo "Input validation passed for action=${INPUT_ACTION}, app_name=${INPUT_APP_NAME}, env=${INPUT_ENVIRONMENT}."
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Helm, kubectl & Trivy
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOCAL_BIN="$HOME/.local/bin"
+          mkdir -p "$LOCAL_BIN"
+          TMPDIR_WORK="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR_WORK"' EXIT
+
+          download_and_verify() {
+            local url="$1"
+            local dest="$2"
+            local expected_sha256="$3"
+            curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 "$url" -o "$dest"
+            local actual_sha256
+            actual_sha256="$(sha256sum "$dest" | awk '{print $1}')"
+            if [[ "$actual_sha256" != "$expected_sha256" ]]; then
+              echo "ERROR: SHA-256 mismatch for $dest (expected $expected_sha256, got $actual_sha256)" >&2
+              exit 1
+            fi
+          }
+
+          HELM_ARCHIVE="$TMPDIR_WORK/helm.tar.gz"
+          HELM_OUT="$TMPDIR_WORK/out_helm"
+          mkdir -p "$HELM_OUT"
+          download_and_verify \
+            "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" \
+            "$HELM_ARCHIVE" \
+            "$HELM_SHA256"
+          tar -xzf "$HELM_ARCHIVE" -C "$HELM_OUT" --no-same-owner -- linux-amd64/helm
+          install -m 0755 "$HELM_OUT/linux-amd64/helm" "$LOCAL_BIN/helm"
+
+          KUBECTL_BIN="$TMPDIR_WORK/kubectl"
+          download_and_verify \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
+            "$KUBECTL_BIN" \
+            "$KUBECTL_SHA256"
+          install -m 0755 "$KUBECTL_BIN" "$LOCAL_BIN/kubectl"
+
+          TRIVY_ARCHIVE="$TMPDIR_WORK/trivy.tar.gz"
+          TRIVY_OUT="$TMPDIR_WORK/out_trivy"
+          mkdir -p "$TRIVY_OUT"
+          download_and_verify \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+            "$TRIVY_ARCHIVE" \
+            "$TRIVY_SHA256"
+          tar -xzf "$TRIVY_ARCHIVE" -C "$TRIVY_OUT" --no-same-owner -- trivy
+          install -m 0755 "$TRIVY_OUT/trivy" "$LOCAL_BIN/trivy"
+
+          echo "$LOCAL_BIN" >> "$GITHUB_PATH"
+
+      - name: Azure OIDC login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CD_CLIENT_ID || vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build, scan, and push container images to ACR
+        if: env.INPUT_ACTION == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACR_LOGIN_SERVER="$(az acr show --resource-group "$AKS_RG" --name "$ACR_NAME" --query loginServer -o tsv)"
+          ACR_LOGIN_SERVER="${ACR_LOGIN_SERVER//$'\r'/}"
+          if [[ -z "$ACR_LOGIN_SERVER" ]]; then
+            echo "ERROR: could not resolve loginServer for ACR '$ACR_NAME'" >&2
+            exit 1
+          fi
+
+          BACKEND_IMAGE="${ACR_LOGIN_SERVER}/kubeops-backend:${IMAGE_TAG}"
+          FRONTEND_IMAGE="${ACR_LOGIN_SERVER}/kubeops-frontend:${IMAGE_TAG}"
+
+          docker build -t "$BACKEND_IMAGE" app/backend
+          docker build -t "$FRONTEND_IMAGE" app/frontend
+
+          backend_uid="$(docker inspect --format '{{.Config.User}}' "$BACKEND_IMAGE")"
+          frontend_uid="$(docker inspect --format '{{.Config.User}}' "$FRONTEND_IMAGE")"
+          if [[ "$backend_uid" != "10001" ]]; then
+            echo "ERROR: backend image must run as UID 10001 (got '$backend_uid')" >&2
+            exit 1
+          fi
+          if [[ "$frontend_uid" != "101" ]]; then
+            echo "ERROR: frontend image must run as UID 101 (got '$frontend_uid')" >&2
+            exit 1
+          fi
+
+          trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$BACKEND_IMAGE"
+          trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$FRONTEND_IMAGE"
+
+          az acr login --name "$ACR_NAME"
+          docker push "$BACKEND_IMAGE"
+          docker push "$FRONTEND_IMAGE"
+
+          echo "ACR_LOGIN_SERVER=${ACR_LOGIN_SERVER}" >> "$GITHUB_ENV"
+
+      - name: Temporarily authorize runner IP on AKS API server
+        shell: bash
+        run: |
+          set -euo pipefail
+          RUNNER_IP="$(curl -fsS --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 https://api.ipify.org)"
+          RUNNER_IP="${RUNNER_IP//$'\r'/}"
+
+          EXISTING_JSON="$(az aks show \
+            --resource-group "$AKS_RG" \
+            --name "$AKS_CLUSTER" \
+            --query "apiServerAccessProfile.authorizedIpRanges" \
+            -o json)"
+
+          PARSED="$(RUNNER_IP="$RUNNER_IP" EXISTING_JSON="$EXISTING_JSON" python3 - <<'PY'
+          import ipaddress
+          import json
+          import os
+
+          runner_ip = ipaddress.IPv4Address(os.environ["RUNNER_IP"].strip())
+          runner_cidr = f"{runner_ip}/32"
+
+          raw = json.loads(os.environ.get("EXISTING_JSON") or "null")
+          if not raw:
+              print("false|||")
+          else:
+              cleaned = []
+              for entry in raw:
+                  if not isinstance(entry, str) or not entry.strip():
+                      continue
+                  cidr = entry.strip()
+                  net = ipaddress.ip_network(cidr, strict=False)
+                  if net.prefixlen == 0:
+                      raise SystemExit(f"ERROR: refusing to manage wildcard CIDR '{cidr}'.")
+                  if not isinstance(net, ipaddress.IPv4Network):
+                      raise SystemExit(f"ERROR: non-IPv4 CIDR '{cidr}' is not supported.")
+                  norm = str(net)
+                  if norm not in cleaned:
+                      cleaned.append(norm)
+              if not cleaned or runner_cidr in cleaned:
+                  print("false|||")
+              else:
+                  original_csv = ",".join(cleaned)
+                  updated_csv = ",".join([*cleaned, runner_cidr])
+                  print(f"true|{original_csv}|{updated_csv}|{runner_cidr}")
+          PY
+          )"
+          IFS='|' read -r NEEDS_UPDATE ORIGINAL_RANGES_CSV UPDATED_RANGES_CSV RUNNER_CIDR <<< "$PARSED"
+
+          if [[ "$NEEDS_UPDATE" == "true" ]]; then
+            az aks update \
+              --resource-group "$AKS_RG" \
+              --name "$AKS_CLUSTER" \
+              --api-server-authorized-ip-ranges "$UPDATED_RANGES_CSV" \
+              --output none
+            {
+              echo "ADDED_RUNNER_IP=true"
+              echo "ORIGINAL_RANGES_CSV=${ORIGINAL_RANGES_CSV}"
+            } >> "$GITHUB_ENV"
+            echo "Temporarily authorized ${RUNNER_CIDR} on AKS API server."
+          else
+            echo "ADDED_RUNNER_IP=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Configure AKS credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          az aks get-credentials --resource-group "$AKS_RG" --name "$AKS_CLUSTER" --overwrite-existing
+
+      - name: Deploy with Helm, run smoke test, or roll back targeted namespace
+        if: env.INPUT_ACTION == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          NAMESPACE="app-${INPUT_APP_NAME}"
+          TMP_WORK="$(mktemp -d)"
+          VALUES_FILE="${TMP_WORK}/values-secrets.json"
+          DEPLOY_SUCCEEDED=false
+          FAIL_REASON="deployment failed"
+
+          targeted_rollback() {
+            echo "Rolling back only namespace '${NAMESPACE}'..." >&2
+            helm uninstall "$INPUT_APP_NAME" -n "$NAMESPACE" >/dev/null 2>&1 || true
+            kubectl delete namespace "$NAMESPACE" --ignore-not-found --wait=true >/dev/null 2>&1 || true
+          }
+
+          on_exit() {
+            local exit_code=$?
+            trap - EXIT
+            rm -rf "$TMP_WORK"
+            if [[ "$DEPLOY_SUCCEEDED" != "true" ]]; then
+              targeted_rollback
+              python3 - "$INPUT_APP_NAME" "$NAMESPACE" "$INPUT_ENVIRONMENT" "$INPUT_TTL_HOURS" "$FAIL_REASON" <<'PY'
+          import json
+          import sys
+
+          payload = {
+              "status": "rolled_back",
+              "app_name": sys.argv[1],
+              "namespace": sys.argv[2],
+              "environment": sys.argv[3],
+              "ttl_hours": int(sys.argv[4]),
+              "reason": sys.argv[5],
+          }
+          with open("deploy-output.json", "w", encoding="utf-8") as fh:
+              json.dump(payload, fh, indent=2)
+          PY
+              echo "ROLLED_BACK"
+              if (( exit_code == 0 )); then
+                exit_code=1
+              fi
+            fi
+            exit "$exit_code"
+          }
+
+          trap on_exit EXIT
+          trap 'FAIL_REASON="interrupted"; exit 130' INT
+          trap 'FAIL_REASON="terminated"; exit 143' TERM
+
+          EXPIRES_AT="$(python3 - "$INPUT_TTL_HOURS" <<'PY'
+          import datetime
+          import sys
+
+          hours = int(sys.argv[1])
+          ts = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=hours)
+          print(ts.strftime("%Y-%m-%dT%H:%M:%SZ"))
+          PY
+          )"
+
+          DB_PASS="$(python3 - <<'PY'
+          import secrets
+          import string
+
+          alphabet = string.ascii_letters + string.digits
+          print("".join(secrets.choice(alphabet) for _ in range(24)))
+          PY
+          )"
+          echo "::add-mask::${DB_PASS}"
+
+          DB_PASS="$DB_PASS" python3 - "$VALUES_FILE" <<'PY'
+          import json
+          import os
+          import sys
+
+          path = sys.argv[1]
+          fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+          with os.fdopen(fd, "w", encoding="utf-8") as fh:
+              json.dump({"postgres": {"password": os.environ["DB_PASS"]}}, fh)
+          PY
+          unset DB_PASS
+
+          common_helm_args=(
+            --set-string "appName=${INPUT_APP_NAME}"
+            --set-string "team=${INPUT_TEAM}"
+            --set-string "environment=${INPUT_ENVIRONMENT}"
+            --set "ttlHours=${INPUT_TTL_HOURS}"
+            --set-string "expiresAt=${EXPIRES_AT}"
+            --set "faultInjection=${INPUT_FAULT_INJECTION}"
+            --set-string "frontend.serviceType=LoadBalancer"
+            --set-string "images.backend.repository=${ACR_LOGIN_SERVER}/kubeops-backend"
+            --set-string "images.backend.tag=${IMAGE_TAG}"
+            --set-string "images.backend.pullPolicy=IfNotPresent"
+            --set-string "images.frontend.repository=${ACR_LOGIN_SERVER}/kubeops-frontend"
+            --set-string "images.frontend.tag=${IMAGE_TAG}"
+            --set-string "images.frontend.pullPolicy=IfNotPresent"
+          )
+
+          FAIL_REASON="namespace manifest apply failed"
+          helm template "$INPUT_APP_NAME" charts/inventory-app \
+            --show-only templates/namespace.yaml \
+            -f "$VALUES_FILE" \
+            "${common_helm_args[@]}" \
+            --set "createNamespace=true" \
+            | kubectl apply -f -
+
+          FAIL_REASON="helm upgrade --install failed"
+          helm upgrade --install "$INPUT_APP_NAME" charts/inventory-app \
+            --namespace "$NAMESPACE" \
+            -f "$VALUES_FILE" \
+            "${common_helm_args[@]}" \
+            --set "createNamespace=false" \
+            --wait \
+            --timeout 300s
+
+          FAIL_REASON="timed out waiting for LoadBalancer external endpoint"
+          EXTERNAL_HOST=""
+          for attempt in $(seq 1 36); do
+            ext_ip="$(kubectl get svc "${INPUT_APP_NAME}-frontend" -n "$NAMESPACE" -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)"
+            ext_host="$(kubectl get svc "${INPUT_APP_NAME}-frontend" -n "$NAMESPACE" -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null || true)"
+            EXTERNAL_HOST="${ext_ip:-$ext_host}"
+            if [[ -n "$EXTERNAL_HOST" ]]; then
+              break
+            fi
+            if (( attempt < 36 )); then
+              sleep 5
+            fi
+          done
+          if [[ -z "$EXTERNAL_HOST" ]]; then
+            echo "ERROR: LoadBalancer external IP/hostname was not assigned for svc/${INPUT_APP_NAME}-frontend" >&2
+            exit 1
+          fi
+
+          FAIL_REASON="CRUD smoke test failed"
+          APP_URL="http://${EXTERNAL_HOST}:8080"
+          smoke_out="$(bash scripts/smoke_crud.sh "$APP_URL")"
+          if ! grep -Fq "SMOKE_CRUD_OK" <<< "$smoke_out"; then
+            echo "ERROR: smoke test did not emit SMOKE_CRUD_OK sentinel" >&2
+            exit 1
+          fi
+
+          python3 - "$INPUT_APP_NAME" "$NAMESPACE" "$APP_URL" "$INPUT_ENVIRONMENT" "$INPUT_TTL_HOURS" "$EXPIRES_AT" <<'PY'
+          import json
+          import sys
+
+          payload = {
+              "status": "success",
+              "app_name": sys.argv[1],
+              "namespace": sys.argv[2],
+              "front_url": sys.argv[3],
+              "api_url": sys.argv[3],
+              "environment": sys.argv[4],
+              "ttl_hours": int(sys.argv[5]),
+              "expires_at": sys.argv[6],
+          }
+          with open("deploy-output.json", "w", encoding="utf-8") as fh:
+              json.dump(payload, fh, indent=2)
+          PY
+
+          DEPLOY_SUCCEEDED=true
+          echo "DEPLOY_OK"
+
+      - name: Upload deploy-output artifact
+        if: always() && env.INPUT_ACTION == 'deploy'
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-output
+          path: deploy-output.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Destroy targeted application namespace
+        if: env.INPUT_ACTION == 'destroy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          NAMESPACE="app-${INPUT_APP_NAME}"
+          set +e
+          HELM_OUT="$(helm uninstall "$INPUT_APP_NAME" -n "$NAMESPACE" 2>&1)"
+          HELM_RC=$?
+          set -e
+          if (( HELM_RC != 0 )) && ! grep -Eiq "not found" <<< "$HELM_OUT"; then
+            echo "ERROR: helm uninstall failed for '${INPUT_APP_NAME}' in '${NAMESPACE}': $HELM_OUT" >&2
+            exit 1
+          fi
+          kubectl delete namespace "$NAMESPACE" --ignore-not-found --wait=true
+          echo "DESTROY_OK"
+
+      - name: Restore AKS authorized IP ranges
+        if: always() && env.ADDED_RUNNER_IP == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          az aks update \
+            --resource-group "$AKS_RG" \
+            --name "$AKS_CLUSTER" \
+            --api-server-authorized-ip-ranges "$ORIGINAL_RANGES_CSV" \
+            --output none
+          echo "Restored original AKS authorized IP ranges."

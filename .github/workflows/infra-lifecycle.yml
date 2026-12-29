@@ -1,0 +1,333 @@
+name: Infrastructure Lifecycle (AKS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Ephemeral AKS lifecycle operation (never touches infra/bootstrap/)"
+        required: true
+        type: choice
+        options:
+          - up
+          - stop
+          - start
+          - down
+      location:
+        description: "Optional Azure region override for var.location"
+        required: false
+        type: string
+        default: ""
+      node_vm_size:
+        description: "Optional VM SKU override for var.node_vm_size"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: infra-aks-lifecycle
+  cancel-in-progress: false
+
+env:
+  TERRAFORM_VERSION: "1.17.3"
+  TERRAFORM_SHA256: "c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510"
+  CONFTEST_VERSION: "0.71.1"
+  CONFTEST_SHA256: "c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985"
+  INPUT_ACTION: ${{ inputs.action }}
+  INPUT_LOCATION: ${{ inputs.location }}
+  INPUT_NODE_VM_SIZE: ${{ inputs.node_vm_size }}
+  TFSTATE_RG: ${{ vars.TFSTATE_RG }}
+  TFSTATE_STORAGE_ACCOUNT: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+  TFSTATE_CONTAINER: ${{ vars.TFSTATE_CONTAINER }}
+  AKS_RG: ${{ vars.AKS_RG }}
+  AKS_CLUSTER: ${{ vars.AKS_CLUSTER }}
+  AKS_AUTHORIZED_IP_RANGES: ${{ vars.AKS_AUTHORIZED_IP_RANGES }}
+  ARM_USE_OIDC: "true"
+  ARM_USE_AZUREAD: "true"
+  ARM_CLIENT_ID: ${{ vars.AZURE_INFRA_CLIENT_ID || vars.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+jobs:
+  lifecycle:
+    name: AKS Lifecycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Validate lifecycle inputs and repository variables
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$INPUT_ACTION" in
+            up|stop|start|down) ;;
+            *)
+              echo "ERROR: invalid action '$INPUT_ACTION' (expected up, stop, start, or down)" >&2
+              exit 2
+              ;;
+          esac
+
+          if [[ -n "$INPUT_LOCATION" && ! "$INPUT_LOCATION" =~ ^[a-z0-9]{2,32}$ ]]; then
+            echo "ERROR: invalid location '$INPUT_LOCATION'" >&2
+            exit 2
+          fi
+
+          if [[ -n "$INPUT_NODE_VM_SIZE" && ! "$INPUT_NODE_VM_SIZE" =~ ^Standard_[A-Za-z0-9_]{2,40}$ ]]; then
+            echo "ERROR: invalid node_vm_size '$INPUT_NODE_VM_SIZE'" >&2
+            exit 2
+          fi
+
+          if [[ -n "${AKS_RG:-}" ]]; then
+            if [[ ! "$AKS_RG" =~ ^[A-Za-z0-9._()-]{1,90}$ || "$AKS_RG" == *. ]]; then
+              echo "ERROR: invalid AKS_RG '$AKS_RG'" >&2
+              exit 2
+            fi
+          fi
+
+          if [[ -n "${AKS_CLUSTER:-}" && ! "$AKS_CLUSTER" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,61}[A-Za-z0-9]$ ]]; then
+            echo "ERROR: invalid AKS_CLUSTER '$AKS_CLUSTER'" >&2
+            exit 2
+          fi
+
+          if [[ "$INPUT_ACTION" == "up" || "$INPUT_ACTION" == "down" ]]; then
+            for var_name in TFSTATE_RG TFSTATE_STORAGE_ACCOUNT ARM_CLIENT_ID ARM_TENANT_ID ARM_SUBSCRIPTION_ID; do
+              if [[ -z "${!var_name:-}" ]]; then
+                echo "ERROR: repository variable required for '${var_name}' is empty." >&2
+                exit 2
+              fi
+            done
+          else
+            for var_name in AKS_RG AKS_CLUSTER ARM_CLIENT_ID ARM_TENANT_ID ARM_SUBSCRIPTION_ID; do
+              if [[ -z "${!var_name:-}" ]]; then
+                echo "ERROR: repository variable required for '${var_name}' is empty." >&2
+                exit 2
+              fi
+            done
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Terraform & Conftest
+        if: env.INPUT_ACTION == 'up' || env.INPUT_ACTION == 'down'
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOCAL_BIN="$HOME/.local/bin"
+          mkdir -p "$LOCAL_BIN"
+          TMPDIR_WORK="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR_WORK"' EXIT
+
+          download_and_verify() {
+            local url="$1"
+            local dest="$2"
+            local expected_sha256="$3"
+            curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 "$url" -o "$dest"
+            local actual_sha256
+            actual_sha256="$(sha256sum "$dest" | awk '{print $1}')"
+            if [[ "$actual_sha256" != "$expected_sha256" ]]; then
+              echo "ERROR: SHA-256 mismatch for $dest (expected $expected_sha256, got $actual_sha256)" >&2
+              exit 1
+            fi
+          }
+
+          TF_ZIP="$TMPDIR_WORK/terraform.zip"
+          TF_OUT="$TMPDIR_WORK/out_terraform"
+          mkdir -p "$TF_OUT"
+          download_and_verify \
+            "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip" \
+            "$TF_ZIP" \
+            "$TERRAFORM_SHA256"
+          python3 - "$TF_ZIP" "$TF_OUT" <<'PY'
+          import pathlib
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1], "r") as zf:
+              data = zf.read("terraform")
+          (pathlib.Path(sys.argv[2]) / "terraform").write_bytes(data)
+          PY
+          install -m 0755 "$TF_OUT/terraform" "$LOCAL_BIN/terraform"
+
+          CT_ARCHIVE="$TMPDIR_WORK/conftest.tar.gz"
+          CT_OUT="$TMPDIR_WORK/out_conftest"
+          mkdir -p "$CT_OUT"
+          download_and_verify \
+            "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz" \
+            "$CT_ARCHIVE" \
+            "$CONFTEST_SHA256"
+          tar -xzf "$CT_ARCHIVE" -C "$CT_OUT" --no-same-owner -- conftest
+          install -m 0755 "$CT_OUT/conftest" "$LOCAL_BIN/conftest"
+
+          echo "$LOCAL_BIN" >> "$GITHUB_PATH"
+
+      - name: Azure OIDC login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_INFRA_CLIENT_ID || vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Authorize runner IP for tfstate firewall and AKS API server
+        if: env.INPUT_ACTION == 'up' || env.INPUT_ACTION == 'down'
+        shell: bash
+        run: |
+          set -euo pipefail
+          RUNNER_IP="$(curl -fsS --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 https://api.ipify.org)"
+          RUNNER_IP="${RUNNER_IP//$'\r'/}"
+
+          TF_VAR_RANGES="$(RUNNER_IP="$RUNNER_IP" AKS_AUTHORIZED_IP_RANGES="${AKS_AUTHORIZED_IP_RANGES:-}" python3 - <<'PY'
+          import ipaddress
+          import json
+          import os
+
+          runner_ip_raw = os.environ["RUNNER_IP"].strip()
+          runner_ip = ipaddress.IPv4Address(runner_ip_raw)
+
+          ranges = []
+          extra = os.environ.get("AKS_AUTHORIZED_IP_RANGES", "").strip()
+          if extra:
+              for token in extra.split(","):
+                  cidr = token.strip()
+                  if not cidr:
+                      continue
+                  net = ipaddress.ip_network(cidr, strict=False)
+                  if net.prefixlen == 0:
+                      raise SystemExit(f"ERROR: wildcard CIDR '{cidr}' is forbidden in AKS_AUTHORIZED_IP_RANGES.")
+                  if not isinstance(net, ipaddress.IPv4Network):
+                      raise SystemExit(f"ERROR: non-IPv4 CIDR '{cidr}' is not supported for AKS authorized IP ranges.")
+                  norm = str(net)
+                  if norm not in ranges:
+                      ranges.append(norm)
+
+          runner_cidr = f"{runner_ip}/32"
+          if not ranges:
+              ranges.append(runner_cidr)
+
+          print(json.dumps(ranges))
+          PY
+          )"
+
+          {
+            echo "RUNNER_IP=${RUNNER_IP}"
+            echo "TF_VAR_api_server_authorized_ip_ranges=${TF_VAR_RANGES}"
+          } >> "$GITHUB_ENV"
+
+          existing_ips="$(az storage account show \
+            --resource-group "$TFSTATE_RG" \
+            --name "$TFSTATE_STORAGE_ACCOUNT" \
+            --query "networkRuleSet.ipRules[].ipAddressOrRange" \
+            -o tsv)"
+          existing_ips="${existing_ips//$'\r'/}"
+
+          if grep -Fxq "$RUNNER_IP" <<< "$existing_ips"; then
+            echo "Runner IP is already present in tfstate storage firewall."
+            echo "TFSTATE_FW_RULE_ADDED=false" >> "$GITHUB_ENV"
+          else
+            az storage account network-rule add \
+              --resource-group "$TFSTATE_RG" \
+              --account-name "$TFSTATE_STORAGE_ACCOUNT" \
+              --ip-address "$RUNNER_IP" \
+              --output none
+            echo "TFSTATE_FW_RULE_ADDED=true" >> "$GITHUB_ENV"
+            echo "Waiting 10s for tfstate storage firewall propagation..."
+            sleep 10
+          fi
+
+      - name: Provision ephemeral AKS stack (up)
+        if: env.INPUT_ACTION == 'up'
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'rm -f infra/aks/tfplan infra/aks/tfplan.json' EXIT
+
+          CONTAINER_NAME="${TFSTATE_CONTAINER:-tfstate}"
+          terraform -chdir=infra/aks init -input=false \
+            -backend-config="resource_group_name=${TFSTATE_RG}" \
+            -backend-config="storage_account_name=${TFSTATE_STORAGE_ACCOUNT}" \
+            -backend-config="container_name=${CONTAINER_NAME}" \
+            -backend-config="key=aks.terraform.tfstate" \
+            -backend-config="use_azuread_auth=true"
+
+          tf_var_args=()
+          if [[ -n "$INPUT_LOCATION" ]]; then
+            tf_var_args+=(-var "location=${INPUT_LOCATION}")
+          fi
+          if [[ -n "$INPUT_NODE_VM_SIZE" ]]; then
+            tf_var_args+=(-var "node_vm_size=${INPUT_NODE_VM_SIZE}")
+          fi
+          if [[ -n "${AKS_RG:-}" ]]; then
+            tf_var_args+=(-var "resource_group_name=${AKS_RG}")
+          fi
+          if [[ -n "${AKS_CLUSTER:-}" ]]; then
+            tf_var_args+=(-var "cluster_name=${AKS_CLUSTER}")
+          fi
+
+          terraform -chdir=infra/aks plan -input=false "${tf_var_args[@]}" -out=tfplan
+          terraform -chdir=infra/aks show -json tfplan > infra/aks/tfplan.json
+
+          conftest test infra/aks/tfplan.json --policy policies/terraform.rego
+          conftest test infra/aks/tfplan.json --policy policies/terraform_aks.rego --namespace terraform_aks
+
+          terraform -chdir=infra/aks apply -input=false -auto-approve tfplan
+          echo "INFRA_UP_OK"
+
+      - name: Stop AKS cluster (stop)
+        if: env.INPUT_ACTION == 'stop'
+        shell: bash
+        run: |
+          set -euo pipefail
+          az aks stop --resource-group "$AKS_RG" --name "$AKS_CLUSTER"
+          echo "INFRA_STOP_OK"
+
+      - name: Start AKS cluster (start)
+        if: env.INPUT_ACTION == 'start'
+        shell: bash
+        run: |
+          set -euo pipefail
+          az aks start --resource-group "$AKS_RG" --name "$AKS_CLUSTER"
+          echo "INFRA_START_OK"
+
+      - name: Destroy ephemeral AKS stack (down)
+        if: env.INPUT_ACTION == 'down'
+        shell: bash
+        run: |
+          set -euo pipefail
+          CONTAINER_NAME="${TFSTATE_CONTAINER:-tfstate}"
+          terraform -chdir=infra/aks init -input=false \
+            -backend-config="resource_group_name=${TFSTATE_RG}" \
+            -backend-config="storage_account_name=${TFSTATE_STORAGE_ACCOUNT}" \
+            -backend-config="container_name=${CONTAINER_NAME}" \
+            -backend-config="key=aks.terraform.tfstate" \
+            -backend-config="use_azuread_auth=true"
+
+          tf_var_args=()
+          if [[ -n "$INPUT_LOCATION" ]]; then
+            tf_var_args+=(-var "location=${INPUT_LOCATION}")
+          fi
+          if [[ -n "$INPUT_NODE_VM_SIZE" ]]; then
+            tf_var_args+=(-var "node_vm_size=${INPUT_NODE_VM_SIZE}")
+          fi
+          if [[ -n "${AKS_RG:-}" ]]; then
+            tf_var_args+=(-var "resource_group_name=${AKS_RG}")
+          fi
+          if [[ -n "${AKS_CLUSTER:-}" ]]; then
+            tf_var_args+=(-var "cluster_name=${AKS_CLUSTER}")
+          fi
+
+          terraform -chdir=infra/aks destroy -input=false "${tf_var_args[@]}" -auto-approve
+          echo "INFRA_DOWN_OK"
+
+      - name: Remove temporary runner IP from tfstate storage firewall
+        if: always() && env.TFSTATE_FW_RULE_ADDED == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          az storage account network-rule remove \
+            --resource-group "$TFSTATE_RG" \
+            --account-name "$TFSTATE_STORAGE_ACCOUNT" \
+            --ip-address "$RUNNER_IP" \
+            --output none
+          echo "Restored tfstate storage account Deny firewall."

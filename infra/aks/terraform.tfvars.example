@@ -1,0 +1,23 @@
+# Copy to terraform.tfvars (gitignored) and adjust values from scripts/azure_preflight.sh output.
+# Never commit real IP ranges, credentials, or personal emails.
+
+resource_group_name = "rg-kubeops-aks"
+location            = "francecentral"
+environment         = "portfolio"
+project_name        = "kubeops-agent"
+cluster_name        = "aks-kubeops-portfolio"
+
+# Locked to 1 node by variable validation and OPA policy for Azure for Students FinOps.
+node_count = 1
+
+# Replace with an unrestricted 2-vCPU SKU reported by scripts/azure_preflight.sh
+# (e.g. Standard_B2s, Standard_B2als_v2, Standard_D2als_v6).
+node_vm_size = "Standard_B2s"
+
+# Optional: leave commented (null) so Azure selects a supported default GA patch.
+# kubernetes_version = "1.31"
+
+# Required: restrict AKS API server access to specific operator/CI runner CIDRs.
+# Replace with your real /32 IP (or pass dynamically via -var in CI workflows).
+# 0.0.0.0/0 and ::/0 are rejected by variable validation.
+api_server_authorized_ip_ranges = ["<YOUR_PUBLIC_IP>/32"]

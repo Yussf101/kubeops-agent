@@ -1,0 +1,10 @@
+location              = "francecentral"
+environment           = "portfolio"
+project_name          = "kubeops-agent"
+github_repo           = "Yussf101/kubeops-agent"
+monthly_budget_amount = 5
+alert_emails          = ["<YOUR_ALERT_EMAIL>"]
+enable_entra_oidc     = true
+tfstate_allowed_ips   = ["<YOUR_PUBLIC_IP>/32"]
+key_vault_allowed_ips = ["<YOUR_PUBLIC_IP>/32"]
+budget_start_date     = "2026-12-01T00:00:00Z"

@@ -1,0 +1,236 @@
+name: TTL Namespace Reaper
+
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Log expired namespaces without deleting them"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: ttl-reaper
+  cancel-in-progress: false
+
+env:
+  HELM_VERSION: "v4.3.3"
+  HELM_SHA256: "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656"
+  KUBECTL_VERSION: "v1.38.0"
+  KUBECTL_SHA256: "1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd"
+  AKS_RG: ${{ vars.AKS_RG }}
+  AKS_CLUSTER: ${{ vars.AKS_CLUSTER }}
+  INPUT_DRY_RUN: ${{ inputs.dry_run || 'false' }}
+
+jobs:
+  reap:
+    name: Reap Expired Namespaces
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate reaper configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          for var_name in AKS_RG AKS_CLUSTER; do
+            if [[ -z "${!var_name:-}" ]]; then
+              echo "ERROR: repository variable '${var_name}' is required." >&2
+              exit 2
+            fi
+          done
+          case "$INPUT_DRY_RUN" in
+            true|false) ;;
+            *)
+              echo "ERROR: invalid dry_run value '$INPUT_DRY_RUN' (expected true or false)" >&2
+              exit 2
+              ;;
+          esac
+
+      - name: Azure OIDC login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CD_CLIENT_ID || vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Check AKS cluster power state
+        id: power_state
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          STATE_OUT="$(az aks show --resource-group "$AKS_RG" --name "$AKS_CLUSTER" --query "powerState.code" -o tsv 2>&1)"
+          RC=$?
+          set -e
+          STATE_OUT="${STATE_OUT//$'\r'/}"
+
+          if (( RC != 0 )); then
+            if grep -Eiq "ResourceNotFound|ResourceGroupNotFound|could not be found" <<< "$STATE_OUT"; then
+              echo "AKS cluster '${AKS_CLUSTER}' in '${AKS_RG}' is not provisioned (\$0 idle); skipping reaper."
+              echo "cluster_running=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "ERROR: failed to query AKS powerState: $STATE_OUT" >&2
+            exit 1
+          fi
+
+          if [[ "$STATE_OUT" != "Running" ]]; then
+            echo "AKS cluster '${AKS_CLUSTER}' powerState is '${STATE_OUT}' (\$0 idle); skipping reaper."
+            echo "cluster_running=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "AKS cluster '${AKS_CLUSTER}' is Running."
+          echo "cluster_running=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        if: steps.power_state.outputs.cluster_running == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        if: steps.power_state.outputs.cluster_running == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned Helm & kubectl
+        if: steps.power_state.outputs.cluster_running == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOCAL_BIN="$HOME/.local/bin"
+          mkdir -p "$LOCAL_BIN"
+          TMPDIR_WORK="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR_WORK"' EXIT
+
+          download_and_verify() {
+            local url="$1"
+            local dest="$2"
+            local expected_sha256="$3"
+            curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 "$url" -o "$dest"
+            local actual_sha256
+            actual_sha256="$(sha256sum "$dest" | awk '{print $1}')"
+            if [[ "$actual_sha256" != "$expected_sha256" ]]; then
+              echo "ERROR: SHA-256 mismatch for $dest (expected $expected_sha256, got $actual_sha256)" >&2
+              exit 1
+            fi
+          }
+
+          HELM_ARCHIVE="$TMPDIR_WORK/helm.tar.gz"
+          HELM_OUT="$TMPDIR_WORK/out_helm"
+          mkdir -p "$HELM_OUT"
+          download_and_verify \
+            "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" \
+            "$HELM_ARCHIVE" \
+            "$HELM_SHA256"
+          tar -xzf "$HELM_ARCHIVE" -C "$HELM_OUT" --no-same-owner -- linux-amd64/helm
+          install -m 0755 "$HELM_OUT/linux-amd64/helm" "$LOCAL_BIN/helm"
+
+          KUBECTL_BIN="$TMPDIR_WORK/kubectl"
+          download_and_verify \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
+            "$KUBECTL_BIN" \
+            "$KUBECTL_SHA256"
+          install -m 0755 "$KUBECTL_BIN" "$LOCAL_BIN/kubectl"
+
+          echo "$LOCAL_BIN" >> "$GITHUB_PATH"
+
+      - name: Temporarily authorize runner IP on AKS API server
+        if: steps.power_state.outputs.cluster_running == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          RUNNER_IP="$(curl -fsS --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 https://api.ipify.org)"
+          RUNNER_IP="${RUNNER_IP//$'\r'/}"
+
+          EXISTING_JSON="$(az aks show \
+            --resource-group "$AKS_RG" \
+            --name "$AKS_CLUSTER" \
+            --query "apiServerAccessProfile.authorizedIpRanges" \
+            -o json)"
+
+          PARSED="$(RUNNER_IP="$RUNNER_IP" EXISTING_JSON="$EXISTING_JSON" python3 - <<'PY'
+          import ipaddress
+          import json
+          import os
+
+          runner_ip = ipaddress.IPv4Address(os.environ["RUNNER_IP"].strip())
+          runner_cidr = f"{runner_ip}/32"
+
+          raw = json.loads(os.environ.get("EXISTING_JSON") or "null")
+          if not raw:
+              print("false|||")
+          else:
+              cleaned = []
+              for entry in raw:
+                  if not isinstance(entry, str) or not entry.strip():
+                      continue
+                  cidr = entry.strip()
+                  net = ipaddress.ip_network(cidr, strict=False)
+                  if net.prefixlen == 0:
+                      raise SystemExit(f"ERROR: refusing to manage wildcard CIDR '{cidr}'.")
+                  if not isinstance(net, ipaddress.IPv4Network):
+                      raise SystemExit(f"ERROR: non-IPv4 CIDR '{cidr}' is not supported.")
+                  norm = str(net)
+                  if norm not in cleaned:
+                      cleaned.append(norm)
+              if not cleaned or runner_cidr in cleaned:
+                  print("false|||")
+              else:
+                  original_csv = ",".join(cleaned)
+                  updated_csv = ",".join([*cleaned, runner_cidr])
+                  print(f"true|{original_csv}|{updated_csv}|{runner_cidr}")
+          PY
+          )"
+          IFS='|' read -r NEEDS_UPDATE ORIGINAL_RANGES_CSV UPDATED_RANGES_CSV RUNNER_CIDR <<< "$PARSED"
+
+          if [[ "$NEEDS_UPDATE" == "true" ]]; then
+            az aks update \
+              --resource-group "$AKS_RG" \
+              --name "$AKS_CLUSTER" \
+              --api-server-authorized-ip-ranges "$UPDATED_RANGES_CSV" \
+              --output none
+            {
+              echo "ADDED_RUNNER_IP=true"
+              echo "ORIGINAL_RANGES_CSV=${ORIGINAL_RANGES_CSV}"
+            } >> "$GITHUB_ENV"
+            echo "Temporarily authorized ${RUNNER_CIDR} on AKS API server."
+          else
+            echo "ADDED_RUNNER_IP=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Configure AKS credentials
+        if: steps.power_state.outputs.cluster_running == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          az aks get-credentials --resource-group "$AKS_RG" --name "$AKS_CLUSTER" --overwrite-existing
+
+      - name: Run expired namespace reaper
+        if: steps.power_state.outputs.cluster_running == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$INPUT_DRY_RUN" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          python3 scripts/reap_expired_namespaces.py "${args[@]}"
+
+      - name: Restore AKS authorized IP ranges
+        if: always() && env.ADDED_RUNNER_IP == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          az aks update \
+            --resource-group "$AKS_RG" \
+            --name "$AKS_CLUSTER" \
+            --api-server-authorized-ip-ranges "$ORIGINAL_RANGES_CSV" \
+            --output none
+          echo "Restored original AKS authorized IP ranges."

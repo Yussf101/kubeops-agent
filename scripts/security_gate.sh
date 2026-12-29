@@ -159,15 +159,18 @@ fi
 
 echo "=== [5/10] Python SAST (bandit -ll) ==="
 require_cmd bandit
-bandit_dirs=()
+bandit_targets=()
 for dir in app/backend/app agent/src dashboard; do
   if [[ -d "$dir" ]]; then
-    bandit_dirs+=("$dir")
+    bandit_targets+=("$dir")
   fi
 done
-if (( ${#bandit_dirs[@]} > 0 )); then
-  bandit -r "${bandit_dirs[@]}" -ll -q
-  echo "Bandit passed on: ${bandit_dirs[*]}"
+if [[ -f "scripts/reap_expired_namespaces.py" ]]; then
+  bandit_targets+=("scripts/reap_expired_namespaces.py")
+fi
+if (( ${#bandit_targets[@]} > 0 )); then
+  bandit -r "${bandit_targets[@]}" -ll -q
+  echo "Bandit passed on: ${bandit_targets[*]}"
 fi
 
 echo "=== [6/10] Python lint (ruff) ==="
