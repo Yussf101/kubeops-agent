@@ -28,6 +28,7 @@ agent/data/
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
+**/backend.hcl
 crash.log
 override.tf
 override.tf.json
@@ -44,4 +45,3 @@ Thumbs.db
 *.swp
 .idea/
 .vscode/
-scripts/

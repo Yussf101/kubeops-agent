@@ -1,0 +1,59 @@
+appName: "demo"
+team: "platform"
+environment: "prod"
+expiresAt: ""
+ttlHours: 2
+faultInjection: false
+createNamespace: true
+
+images:
+  backend:
+    repository: "kubeops-backend"
+    tag: "local"
+    pullPolicy: "IfNotPresent"
+  frontend:
+    repository: "kubeops-frontend"
+    tag: "local"
+    pullPolicy: "IfNotPresent"
+  postgres:
+    repository: "postgres"
+    tag: "16-alpine"
+    pullPolicy: "IfNotPresent"
+
+frontend:
+  serviceType: "NodePort"
+
+postgres:
+  user: "inventory"
+  database: "inventory"
+  password: ""
+
+resourceQuota:
+  pods: "10"
+  requestsCpu: "2"
+  requestsMemory: "2Gi"
+  limitsCpu: "4"
+  limitsMemory: "4Gi"
+
+resources:
+  postgres:
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"
+  backend:
+    requests:
+      cpu: "50m"
+      memory: "128Mi"
+    limits:
+      cpu: "300m"
+      memory: "256Mi"
+  frontend:
+    requests:
+      cpu: "25m"
+      memory: "64Mi"
+    limits:
+      cpu: "200m"
+      memory: "128Mi"

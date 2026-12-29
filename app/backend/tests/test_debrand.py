@@ -1,11 +1,10 @@
-from pathlib import Path
 import re
-
-from fastapi.testclient import TestClient
+from pathlib import Path
 
 from app.config import Settings
 from app.main import create_app
 from app.repository import InMemoryRepository
+from fastapi.testclient import TestClient
 
 APP_DIR = Path(__file__).resolve().parents[2]
 FORBIDDEN_RE = re.compile(

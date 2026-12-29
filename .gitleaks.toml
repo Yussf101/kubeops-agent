@@ -1,0 +1,15 @@
+title = "kubeops-agent gitleaks"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Skip VCS internals, virtualenvs, and local cache/runtime directories"
+paths = [
+  '''(^|/)\.git/''',
+  '''\.venv/''',
+  '''\.terraform/''',
+  '''\.pytest_cache/''',
+  '''__pycache__/''',
+  '''(^|/)agent/data/''',
+]

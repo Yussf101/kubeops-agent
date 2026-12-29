@@ -1,15 +1,14 @@
 import os
 
 import pytest
-from fastapi.testclient import TestClient
-
 from app.config import Settings
 from app.main import create_app
 from app.repository import InMemoryRepository, PostgresRepository
+from fastapi.testclient import TestClient
 
 
 def _settings(**overrides) -> Settings:
-    base = dict(database_url=None, allowed_origins=["*"], app_version="1.0.0", log_level="INFO")
+    base = {"database_url": None, "allowed_origins": ["*"], "app_version": "1.0.0", "log_level": "INFO"}
     base.update(overrides)
     return Settings(**base)
 
@@ -109,9 +108,8 @@ def test_cors_restricted_origin(repo):
 
 
 def test_missing_database_url_fails_startup():
-    with pytest.raises(RuntimeError, match="DATABASE_URL"):
-        with TestClient(create_app(settings=_settings())):
-            pass
+    with pytest.raises(RuntimeError, match="DATABASE_URL"), TestClient(create_app(settings=_settings())):
+        pass
 
 
 # --- Integration test against a real PostgreSQL (runs only if TEST_DATABASE_URL is set)

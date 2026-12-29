@@ -1,0 +1,91 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: {{ include "inventory-app.namespace" . }}
+  labels:
+    {{- include "inventory-app.commonLabels" . | nindent 4 }}
+    {{- include "inventory-app.selectorLabels" (dict "appName" .Values.appName "component" "frontend") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "inventory-app.selectorLabels" (dict "appName" .Values.appName "component" "frontend") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "inventory-app.commonLabels" . | nindent 8 }}
+        {{- include "inventory-app.selectorLabels" (dict "appName" .Values.appName "component" "frontend") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: frontend
+          image: "{{ .Values.images.frontend.repository }}:{{ .Values.images.frontend.tag }}"
+          imagePullPolicy: {{ .Values.images.frontend.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources.frontend | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: nginx-cache
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.appName }}-frontend
+  namespace: {{ include "inventory-app.namespace" . }}
+  labels:
+    {{- include "inventory-app.commonLabels" . | nindent 4 }}
+    {{- include "inventory-app.selectorLabels" (dict "appName" .Values.appName "component" "frontend") | nindent 4 }}
+spec:
+  type: {{ .Values.frontend.serviceType }}
+  selector:
+    {{- include "inventory-app.selectorLabels" (dict "appName" .Values.appName "component" "frontend") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP

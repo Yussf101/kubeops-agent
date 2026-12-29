@@ -1,0 +1,13 @@
+{{- include "inventory-app.validate" . -}}
+{{- if .Values.createNamespace -}}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "inventory-app.namespace" . }}
+  labels:
+    {{- include "inventory-app.commonLabels" . | nindent 4 }}
+  annotations:
+    kubeops.io/expires-at: {{ .Values.expiresAt | quote }}
+    kubeops.io/ttl-hours: {{ .Values.ttlHours | quote }}
+    kubeops.io/team: {{ .Values.team | quote }}
+{{- end -}}

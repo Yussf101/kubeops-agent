@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: {{ include "inventory-app.namespace" . }}
+  labels:
+    {{- include "inventory-app.commonLabels" . | nindent 4 }}
+    {{- include "inventory-app.selectorLabels" (dict "appName" .Values.appName "component" "backend") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "inventory-app.selectorLabels" (dict "appName" .Values.appName "component" "backend") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "inventory-app.commonLabels" . | nindent 8 }}
+        {{- include "inventory-app.selectorLabels" (dict "appName" .Values.appName "component" "backend") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: backend
+          image: "{{ .Values.images.backend.repository }}:{{ .Values.images.backend.tag }}"
+          imagePullPolicy: {{ .Values.images.backend.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "inventory-app.secretName" . }}
+                  key: DATABASE_URL
+            - name: APP_VERSION
+              value: {{ .Chart.AppVersion | quote }}
+            - name: LOG_LEVEL
+              value: "INFO"
+            - name: ALLOWED_ORIGINS
+              value: "*"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          readinessProbe:
+            httpGet:
+              path: {{ ternary "/nonexistent-fault-probe" "/health" .Values.faultInjection }}
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources.backend | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: {{ include "inventory-app.namespace" . }}
+  labels:
+    {{- include "inventory-app.commonLabels" . | nindent 4 }}
+    {{- include "inventory-app.selectorLabels" (dict "appName" .Values.appName "component" "backend") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "inventory-app.selectorLabels" (dict "appName" .Values.appName "component" "backend") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+      protocol: TCP

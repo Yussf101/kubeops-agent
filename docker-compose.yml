@@ -1,12 +1,24 @@
 services:
   postgres:
     image: postgres:16-alpine
+    user: "70:70"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    read_only: true
+    cpus: "0.5"
+    mem_limit: 256m
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-inventory}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-localdevonly}
       POSTGRES_DB: ${POSTGRES_DB:-inventory}
+      PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    tmpfs:
+      - /var/run/postgresql:uid=70,gid=70,mode=0755
+      - /tmp:uid=70,gid=70,mode=1777
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-inventory} -d ${POSTGRES_DB:-inventory}"]
       interval: 5s
@@ -17,6 +29,15 @@ services:
     build:
       context: ./app/backend
     image: kubeops-backend:local
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    read_only: true
+    cpus: "0.5"
+    mem_limit: 256m
+    tmpfs:
+      - /tmp:uid=10001,gid=10001,mode=1777
     depends_on:
       postgres:
         condition: service_healthy
@@ -41,6 +62,16 @@ services:
     build:
       context: ./app/frontend
     image: kubeops-frontend:local
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    read_only: true
+    cpus: "0.25"
+    mem_limit: 128m
+    tmpfs:
+      - /tmp:uid=101,gid=101,mode=1777
+      - /var/cache/nginx:uid=101,gid=101,mode=0755
     depends_on:
       backend:
         condition: service_healthy

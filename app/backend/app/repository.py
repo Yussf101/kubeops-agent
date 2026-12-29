@@ -2,9 +2,10 @@
 
 import logging
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Protocol
 
+from psycopg import Error as PsycopgError
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
@@ -49,7 +50,7 @@ class PostgresRepository:
         self._lock = threading.Lock()
         try:
             self._ensure_schema()
-        except Exception as exc:
+        except (PsycopgError, OSError) as exc:
             log.warning("Database unreachable at startup; schema will be initialized later: %s", exc)
 
     def _ensure_schema(self) -> None:
@@ -72,7 +73,7 @@ class PostgresRepository:
             with self._conn() as conn:
                 conn.execute("SELECT 1")
             return True
-        except Exception as exc:
+        except (PsycopgError, OSError) as exc:
             log.error("Database health check failed: %s", exc)
             return False
 
@@ -139,7 +140,7 @@ class InMemoryRepository:
         return self._items.get(item_id)
 
     def create(self, data: ItemIn) -> Item:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         item = Item(id=self._next_id, created_at=now, updated_at=now, **data.model_dump())
         self._items[item.id] = item
         self._next_id += 1
@@ -152,7 +153,7 @@ class InMemoryRepository:
         item = Item(
             id=item_id,
             created_at=old.created_at,
-            updated_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(UTC),
             **data.model_dump(),
         )
         self._items[item_id] = item
