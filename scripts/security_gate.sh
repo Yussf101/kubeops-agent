@@ -200,7 +200,7 @@ elif ! command -v hadolint >/dev/null 2>&1; then
 fi
 for df in "${dockerfiles[@]}"; do
   if [[ "$use_docker_hadolint" == "true" ]]; then
-    docker run --rm --entrypoint hadolint -i hadolint/hadolint:v2.14.0-alpine < "$df"
+    docker run --rm --entrypoint hadolint -i hadolint/hadolint:v2.14.0-alpine - < "$df"
   else
     hadolint "$df"
   fi

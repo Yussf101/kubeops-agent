@@ -44,7 +44,7 @@ All gates are executed via `bash scripts/security_gate.sh` and [`.github/workflo
 | Python SCA | `pip-audit` `2.10.1` | Audits `app/backend/requirements.txt`, `agent/requirements.txt`, `dashboard/requirements.txt` (skipped only with non-CI `--offline`, blocked when `CI=true`) |
 | Python SAST | `bandit` `1.9.4` | `bandit -r app/backend/app agent/src dashboard scripts/reap_expired_namespaces.py -ll -q` |
 | Python Lint | `ruff` `0.17.8` | `ruff check --no-cache app/backend charts/tests agent dashboard scripts` |
-| Dockerfile Lint | `hadolint/hadolint:v2.14.0-alpine` | `docker run --rm --entrypoint hadolint -i hadolint/hadolint:v2.14.0-alpine < <Dockerfile>` |
+| Dockerfile Lint | `hadolint/hadolint:v2.14.0-alpine` | `docker run --rm --entrypoint hadolint -i hadolint/hadolint:v2.14.0-alpine - < <Dockerfile>` |
 | Shell Lint | `shellcheck` `v0.12.0` | `shellcheck scripts/*.sh` |
 | Unit Tests | `pytest` `9.2.0` | `pytest app/backend/tests charts/tests agent/tests dashboard/tests scripts/tests` |
 | Helm & OPA/Conftest | `helm` `v4.3.3`, `conftest` `0.71.1`, `terraform` `1.17.3` | `helm lint`, `conftest verify --policy policies`, `helm template ... \| conftest test - --policy policies/kubernetes.rego`, `terraform fmt -check -recursive`, `terraform validate`, HCL tests with `policies/terraform.rego` and `policies/terraform_aks.rego` (plus `tfplan.json` check in `infra-lifecycle.yml`) |

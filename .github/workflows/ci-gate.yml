@@ -285,8 +285,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker run --rm --entrypoint hadolint -i "$HADOLINT_IMAGE" < app/backend/Dockerfile
-          docker run --rm --entrypoint hadolint -i "$HADOLINT_IMAGE" < app/frontend/Dockerfile
+          docker run --rm --entrypoint hadolint -i "$HADOLINT_IMAGE" - < app/backend/Dockerfile
+          docker run --rm --entrypoint hadolint -i "$HADOLINT_IMAGE" - < app/frontend/Dockerfile
 
       - name: Build images and assert non-root users
         shell: bash
