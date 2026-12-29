@@ -135,6 +135,8 @@ if findings:
 print("Sensitive-file and secret-pattern check passed.")
 PY
 
+bash scripts/audit_debrand.sh
+
 echo "=== [3/10] Check for *.auto.tfvars silent overrides ==="
 auto_tfvars="$(find . -path './.git' -prune -o -path './.venv' -prune -o -path './.terraform' -prune -o -type f -name '*.auto.tfvars' -print)"
 if [[ -n "$auto_tfvars" ]]; then

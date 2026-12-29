@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 APP_DIR = Path(__file__).resolve().parents[2]
 FORBIDDEN_RE = re.compile(
-    r"equipe-hssasbi|hackshield|hamza-balla|hssasbi-agent|ado_pat|hackathon devops|\bansible\b",
+    r"dev\.azure\.com|ado_pat|ado_org_url|ado_project|work_item_id|azure devops|\bansible\b",
     re.IGNORECASE,
 )
 
@@ -24,6 +24,11 @@ def test_404_error_detail_is_english():
 def test_frontend_uses_same_origin_api_url():
     cfg = (APP_DIR / "frontend" / "config.js").read_text(encoding="utf-8")
     assert 'window.API_URL = "";' in cfg
+
+
+def test_frontend_contains_kubeops_branding():
+    index_html = (APP_DIR / "frontend" / "index.html").read_text(encoding="utf-8")
+    assert "KubeOps" in index_html
 
 
 def test_no_legacy_branding_in_app():
