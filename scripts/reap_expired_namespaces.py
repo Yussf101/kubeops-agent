@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Reap expired Kubernetes namespaces managed by KubeOps Agent."""
 
 from __future__ import annotations
