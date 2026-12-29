@@ -1,0 +1,1394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="KubeOps Agent read-only local Mission Control dashboard for Kubernetes namespaces, FinOps TTLs, and SHA-256 audit integrity.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%230f172a'/%3E%3Cpolygon points='16,5 26,11 26,21 16,27 6,21 6,11' fill='none' stroke='%2338bdf8' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23e2e8f0'/%3E%3C/svg%3E">
+  <title>KubeOps Agent — Mission Control</title>
+  <style>
+    :root {
+      --bg-canvas: #0f172a;
+      --bg-surface: #1e293b;
+      --bg-thead: #162032;
+      --bg-hover: #253349;
+
+      --border: #334155;
+      --border-strong: #475569;
+
+      --text-primary: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+
+      --accent: #38bdf8;
+      --accent-hover: #7dd3fc;
+      --accent-ink: #0f172a;
+
+      --ok-text: #86efac;
+      --ok-bg: rgba(34, 197, 94, 0.14);
+      --ok-border: rgba(134, 239, 172, 0.4);
+
+      --warn-text: #fde047;
+      --warn-bg: rgba(234, 179, 8, 0.14);
+      --warn-border: rgba(253, 224, 71, 0.4);
+
+      --err-text: #fca5a5;
+      --err-bg: rgba(239, 68, 68, 0.16);
+      --err-border: rgba(248, 113, 113, 0.48);
+
+      --info-text: #7dd3fc;
+      --info-bg: rgba(56, 189, 248, 0.14);
+      --info-border: rgba(125, 211, 252, 0.38);
+
+      --neutral-text: #cbd5e1;
+      --neutral-bg: rgba(148, 163, 184, 0.12);
+      --neutral-border: rgba(148, 163, 184, 0.32);
+
+      --focus-ring: #38bdf8;
+      --radius: 4px;
+
+      --font-sans: "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      font-family: var(--font-sans);
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+      color-scheme: dark;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      font-size: 0.875rem;
+      line-height: 1.5;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      display: flex;
+      flex-direction: column;
+      overflow-x: clip;
+    }
+
+    button,
+    input,
+    select,
+    textarea {
+      font-family: inherit;
+      font-size: inherit;
+      color: inherit;
+    }
+
+    a {
+      color: var(--info-text);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      text-decoration-color: rgba(125, 211, 252, 0.45);
+    }
+
+    a:hover {
+      color: var(--text-primary);
+      text-decoration-color: var(--text-primary);
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+    }
+
+    .skip-link {
+      position: absolute;
+      top: -48px;
+      left: 20px;
+      z-index: 100;
+      padding: 8px 14px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      text-decoration: none;
+      font-weight: 700;
+      border-radius: var(--radius);
+    }
+
+    .skip-link:focus {
+      top: 12px;
+    }
+
+    /* Header */
+    .topbar {
+      border-bottom: 1px solid var(--border);
+      background-color: var(--bg-surface);
+      padding-top: env(safe-area-inset-top);
+      padding-left: env(safe-area-inset-left);
+      padding-right: env(safe-area-inset-right);
+    }
+
+    .topbar-inner {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 16px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px 24px;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border-strong);
+      background-color: var(--bg-canvas);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .brand-text h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      line-height: 1.2;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+    }
+
+    .brand-meta {
+      margin: 2px 0 0;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .scope-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: var(--radius);
+      border: 1px solid var(--info-border);
+      background-color: var(--info-bg);
+      color: var(--info-text);
+      font-weight: 600;
+      letter-spacing: 0.03em;
+    }
+
+    .controls-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .integrity-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 36px;
+      padding: 0 12px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border-strong);
+      background-color: var(--neutral-bg);
+      color: var(--neutral-text);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+
+    .integrity-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background-color: currentColor;
+      flex-shrink: 0;
+    }
+
+    .integrity-badge[data-state="verified"] {
+      background-color: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+    }
+
+    .integrity-badge[data-state="invalid"] {
+      background-color: var(--err-bg);
+      border-color: var(--err-border);
+      color: var(--err-text);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 36px;
+      padding: 0 14px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border-strong);
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 140ms ease, border-color 140ms ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      background-color: var(--bg-hover);
+      border-color: var(--text-muted);
+    }
+
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background-color: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background-color: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn-toggle[aria-pressed="true"] {
+      border-color: var(--info-border);
+      background-color: var(--info-bg);
+      color: var(--info-text);
+    }
+
+    .sync-time {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      white-space: nowrap;
+      padding-left: 4px;
+    }
+
+    /* Main */
+    .container {
+      width: 100%;
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 24px 24px calc(32px + env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+      flex: 1;
+    }
+
+    /* Banners */
+    .banner {
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+      padding: 12px 16px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      border-left-width: 4px;
+      font-size: 0.875rem;
+    }
+
+    .banner.visible {
+      display: flex;
+    }
+
+    .banner-danger {
+      background-color: var(--err-bg);
+      border-color: var(--err-border);
+      border-left-color: var(--err-text);
+      color: var(--err-text);
+    }
+
+    .banner-warn {
+      background-color: var(--warn-bg);
+      border-color: var(--warn-border);
+      border-left-color: var(--warn-text);
+      color: var(--warn-text);
+    }
+
+    .banner-title {
+      font-weight: 700;
+      margin: 0;
+    }
+
+    .banner-body {
+      margin: 0;
+      color: var(--text-primary);
+      overflow-wrap: anywhere;
+    }
+
+    /* KPI row */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .kpi-card {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .kpi-label {
+      margin: 0;
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+
+    .kpi-value {
+      font-family: var(--font-mono);
+      font-size: 1.5rem;
+      line-height: 1.2;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .kpi-sub {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px 10px;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 4px;
+      border-radius: 2px;
+      background-color: var(--bg-canvas);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 100%;
+      transform-origin: left center;
+      transform: scaleX(0);
+      background-color: var(--accent);
+      transition: transform 220ms ease;
+    }
+
+    .progress-fill[data-level="warn"] {
+      background-color: var(--warn-text);
+    }
+
+    .progress-fill[data-level="full"] {
+      background-color: var(--err-text);
+    }
+
+    /* Sections */
+    .section-block {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 16px;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 1.0625rem;
+      line-height: 1.3;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .section-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .section-meta {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    .lower-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+      gap: 24px;
+      align-items: start;
+    }
+
+    /* Tables */
+    .table-scroll {
+      width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 0.8125rem;
+    }
+
+    thead th {
+      padding: 10px 14px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      background-color: var(--bg-thead);
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    tbody td {
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+      color: var(--text-primary);
+      vertical-align: middle;
+    }
+
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    tbody tr:hover {
+      background-color: var(--bg-hover);
+    }
+
+    .cell-muted {
+      color: var(--text-secondary);
+    }
+
+    .cell-nowrap {
+      white-space: nowrap;
+    }
+
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      border-radius: var(--radius);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      border: 1px solid var(--neutral-border);
+      background-color: var(--neutral-bg);
+      color: var(--neutral-text);
+      white-space: nowrap;
+    }
+
+    .tag-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background-color: currentColor;
+      flex-shrink: 0;
+    }
+
+    .tag-ok {
+      background-color: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+    }
+
+    .tag-warn {
+      background-color: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn-text);
+    }
+
+    .tag-err {
+      background-color: var(--err-bg);
+      border-color: var(--err-border);
+      color: var(--err-text);
+    }
+
+    .tag-info {
+      background-color: var(--info-bg);
+      border-color: var(--info-border);
+      color: var(--info-text);
+    }
+
+    .ttl-countdown {
+      font-family: var(--font-mono);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+    }
+
+    .ttl-warn {
+      color: var(--warn-text);
+    }
+
+    .hash-code {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+    }
+
+    .empty-row {
+      padding: 24px 16px;
+      text-align: center;
+      color: var(--text-muted);
+    }
+
+    .skeleton {
+      display: inline-block;
+      height: 1em;
+      width: 60%;
+      border-radius: 2px;
+      background-color: var(--border);
+      animation: pulse-opacity 1.4s ease-in-out infinite;
+    }
+
+    @keyframes pulse-opacity {
+      0%, 100% { opacity: 0.4; }
+      50% { opacity: 0.85; }
+    }
+
+    .footer {
+      border-top: 1px solid var(--border);
+      padding: 14px 24px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      background-color: var(--bg-surface);
+    }
+
+    .footer-inner {
+      max-width: 1360px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 16px;
+    }
+
+    @media (max-width: 1080px) {
+      .kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .lower-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    @media (max-width: 640px) {
+      .topbar-inner {
+        padding: 14px 16px;
+      }
+      .container {
+        padding: 16px 16px calc(24px + env(safe-area-inset-bottom));
+        gap: 20px;
+      }
+      .kpi-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .btn {
+        min-height: 44px;
+      }
+      .footer {
+        padding: 14px 16px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .btn,
+      .progress-fill,
+      .skeleton {
+        transition: none;
+        animation: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to telemetry</a>
+
+  <div id="status-announcer" class="sr-only" role="status" aria-live="polite"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <polygon points="16,4 27,10.5 27,21.5 16,28 5,21.5 5,10.5" stroke="#38bdf8" stroke-width="2.4" fill="none"/>
+            <circle cx="16" cy="16" r="3.2" fill="#f1f5f9"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>KubeOps Agent</h1>
+          <p class="brand-meta">
+            <span>Mission Control</span>
+            <span class="scope-pill">READ-ONLY · 127.0.0.1</span>
+          </p>
+        </div>
+      </div>
+
+      <div class="controls-group">
+        <div id="audit-integrity-badge" class="integrity-badge" data-state="checking" role="status" aria-live="polite">
+          <span class="integrity-dot" aria-hidden="true"></span>
+          <span id="audit-badge-text">AUDIT: CHECKING</span>
+        </div>
+
+        <button id="btn-auto-refresh" type="button" class="btn btn-toggle" aria-pressed="true">
+          <span id="auto-refresh-label">Auto 10s: ON</span>
+        </button>
+
+        <button id="btn-refresh" type="button" class="btn">Refresh</button>
+
+        <button id="btn-probe-header" type="button" class="btn btn-primary">Probe /health</button>
+
+        <span id="last-updated" class="sync-time tabular">--:--:--Z</span>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container">
+    <div id="tamper-banner" class="banner banner-danger" role="alert">
+      <p class="banner-title">Audit Log Integrity Failure</p>
+      <p id="tamper-banner-detail" class="banner-body">Audit log verification failed.</p>
+    </div>
+
+    <div id="db-banner" class="banner banner-warn" role="status" aria-live="polite">
+      <p class="banner-title">SQLite State Store Unavailable</p>
+      <p class="banner-body">Waiting for agent_state.db in read-only mode (?mode=ro). No database file is created by the dashboard.</p>
+    </div>
+
+    <section aria-labelledby="kpi-heading">
+      <h2 id="kpi-heading" class="sr-only">Operational Metrics</h2>
+      <div class="kpi-grid">
+        <article class="kpi-card">
+          <h3 class="kpi-label">Active Namespaces / Quota</h3>
+          <div id="kpi-quota-value" class="kpi-value tabular"><span class="skeleton" aria-hidden="true"></span></div>
+          <div id="quota-progress" class="progress-track" role="progressbar" aria-label="Active namespace quota utilization" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div id="quota-bar-fill" class="progress-fill"></div>
+          </div>
+          <div class="kpi-sub tabular">
+            <span id="kpi-quota-detail">-- / -- namespaces</span>
+            <span id="kpi-quota-pct">--%</span>
+          </div>
+        </article>
+
+        <article class="kpi-card">
+          <h3 class="kpi-label">FinOps vs $5/mo Budget</h3>
+          <div id="kpi-finops-hourly" class="kpi-value tabular"><span class="skeleton" aria-hidden="true"></span></div>
+          <div class="kpi-sub tabular">
+            <span id="kpi-finops-budget">Budget: $5.00/mo</span>
+            <span id="kpi-llm-usd">LLM: $--</span>
+          </div>
+        </article>
+
+        <article class="kpi-card">
+          <h3 class="kpi-label">Cache Hit Rate &amp; LLM Tokens</h3>
+          <div id="kpi-cache-rate" class="kpi-value tabular"><span class="skeleton" aria-hidden="true"></span></div>
+          <div class="kpi-sub tabular">
+            <span id="kpi-cache-counts">-- / -- cached</span>
+            <span id="kpi-tokens-total">-- tok</span>
+          </div>
+        </article>
+
+        <article class="kpi-card">
+          <h3 class="kpi-label">Audit Chain Entries</h3>
+          <div id="kpi-audit-count" class="kpi-value tabular"><span class="skeleton" aria-hidden="true"></span></div>
+          <div class="kpi-sub tabular">
+            <span id="kpi-audit-state">Checking...</span>
+            <span id="kpi-llm-calls">-- LLM calls</span>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="section-block" aria-labelledby="deployments-heading">
+      <div class="section-head">
+        <h2 id="deployments-heading" class="section-title">Active Kubernetes Namespaces</h2>
+        <div class="section-actions">
+          <span id="probe-summary" class="section-meta tabular" aria-live="polite">Probe idle</span>
+          <button id="btn-probe-now" type="button" class="btn btn-primary">Probe /health</button>
+        </div>
+      </div>
+
+      <div class="table-scroll" tabindex="0" aria-label="Kubernetes namespace deployments and health probes">
+        <table>
+          <caption class="sr-only">Active and historical Kubernetes namespace deployments with live TTL countdowns</caption>
+          <thead>
+            <tr>
+              <th scope="col">App</th>
+              <th scope="col">Namespace</th>
+              <th scope="col">Env</th>
+              <th scope="col">Status</th>
+              <th scope="col">TTL Remaining</th>
+              <th scope="col">Endpoints</th>
+              <th scope="col">/health Probe</th>
+              <th scope="col">Deployed</th>
+            </tr>
+          </thead>
+          <tbody id="deployments-body">
+            <tr>
+              <td colspan="8" class="empty-row">Loading namespaces...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="lower-grid">
+      <section class="section-block" aria-labelledby="tickets-heading">
+        <div class="section-head">
+          <h2 id="tickets-heading" class="section-title">Recent Tickets</h2>
+          <span id="tickets-count" class="section-meta tabular">0 tickets</span>
+        </div>
+
+        <div class="table-scroll" tabindex="0" aria-label="Recent GitHub Issues tickets table">
+          <table>
+            <caption class="sr-only">Recent processed GitHub Issues</caption>
+            <thead>
+              <tr>
+                <th scope="col">Issue</th>
+                <th scope="col">Status</th>
+                <th scope="col">App</th>
+                <th scope="col">LLM Calls</th>
+                <th scope="col">Tokens</th>
+                <th scope="col">Updated</th>
+              </tr>
+            </thead>
+            <tbody id="tickets-body">
+              <tr>
+                <td colspan="6" class="empty-row">Loading tickets...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section-block" aria-labelledby="audit-heading">
+        <div class="section-head">
+          <h2 id="audit-heading" class="section-title">Audit Trail</h2>
+          <span id="audit-head-hash" class="section-meta" title="Latest SHA-256 chain head">head: --</span>
+        </div>
+
+        <div class="table-scroll" tabindex="0" aria-label="SHA-256 hash-chained audit trail table">
+          <table>
+            <caption class="sr-only">Tamper-evident SHA-256 audit log entries</caption>
+            <thead>
+              <tr>
+                <th scope="col">Time</th>
+                <th scope="col">Event</th>
+                <th scope="col">Issue</th>
+                <th scope="col">Entry Hash</th>
+              </tr>
+            </thead>
+            <tbody id="audit-body">
+              <tr>
+                <td colspan="4" class="empty-row">Loading audit trail...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>KubeOps Agent / Local Mission Control</span>
+      <span>SQLite ?mode=ro · GET-only · 127.0.0.1</span>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const AUTO_REFRESH_MS = 10000;
+      const TTL_TICK_MS = 1000;
+      let autoRefreshEnabled = true;
+      let refreshTimerId = null;
+      let probeByApp = Object.create(null);
+
+      const els = {
+        announcer: document.getElementById("status-announcer"),
+        auditBadge: document.getElementById("audit-integrity-badge"),
+        auditBadgeText: document.getElementById("audit-badge-text"),
+        tamperBanner: document.getElementById("tamper-banner"),
+        tamperBannerDetail: document.getElementById("tamper-banner-detail"),
+        dbBanner: document.getElementById("db-banner"),
+        lastUpdated: document.getElementById("last-updated"),
+        btnAutoRefresh: document.getElementById("btn-auto-refresh"),
+        autoRefreshLabel: document.getElementById("auto-refresh-label"),
+        btnRefresh: document.getElementById("btn-refresh"),
+        btnProbeHeader: document.getElementById("btn-probe-header"),
+        btnProbeNow: document.getElementById("btn-probe-now"),
+        probeSummary: document.getElementById("probe-summary"),
+        kpiQuotaValue: document.getElementById("kpi-quota-value"),
+        kpiQuotaDetail: document.getElementById("kpi-quota-detail"),
+        kpiQuotaPct: document.getElementById("kpi-quota-pct"),
+        quotaProgress: document.getElementById("quota-progress"),
+        quotaBarFill: document.getElementById("quota-bar-fill"),
+        kpiFinopsHourly: document.getElementById("kpi-finops-hourly"),
+        kpiFinopsBudget: document.getElementById("kpi-finops-budget"),
+        kpiLlmUsd: document.getElementById("kpi-llm-usd"),
+        kpiCacheRate: document.getElementById("kpi-cache-rate"),
+        kpiCacheCounts: document.getElementById("kpi-cache-counts"),
+        kpiTokensTotal: document.getElementById("kpi-tokens-total"),
+        kpiAuditCount: document.getElementById("kpi-audit-count"),
+        kpiAuditState: document.getElementById("kpi-audit-state"),
+        kpiLlmCalls: document.getElementById("kpi-llm-calls"),
+        deploymentsBody: document.getElementById("deployments-body"),
+        ticketsBody: document.getElementById("tickets-body"),
+        ticketsCount: document.getElementById("tickets-count"),
+        auditBody: document.getElementById("audit-body"),
+        auditHeadHash: document.getElementById("audit-head-hash"),
+      };
+
+      function announce(msg) {
+        els.announcer.textContent = msg;
+      }
+
+      function formatUtcShort(isoString) {
+        if (!isoString) return "--";
+        const d = new Date(isoString);
+        if (Number.isNaN(d.getTime())) return String(isoString);
+        return d.toISOString().replace("T", " ").slice(5, 19) + "Z";
+      }
+
+      function formatTimeOnly(isoString) {
+        if (!isoString) return "--:--:--Z";
+        const d = new Date(isoString);
+        if (Number.isNaN(d.getTime())) return String(isoString);
+        return d.toISOString().slice(11, 19) + "Z";
+      }
+
+      function formatNumber(n) {
+        return Number(n || 0).toLocaleString("en-US");
+      }
+
+      function formatCountdown(seconds) {
+        const clamped = Math.max(0, Math.floor(seconds));
+        const h = Math.floor(clamped / 3600);
+        const m = Math.floor((clamped % 3600) / 60);
+        const s = clamped % 60;
+        const pad = function (v) { return String(v).padStart(2, "0"); };
+        return pad(h) + ":" + pad(m) + ":" + pad(s);
+      }
+
+      function safeHttpUrl(raw) {
+        if (!raw || typeof raw !== "string") return null;
+        try {
+          const parsed = new URL(raw);
+          if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+            return parsed.href;
+          }
+        } catch (_err) {
+          return null;
+        }
+        return null;
+      }
+
+      function makeTag(text, variant) {
+        const span = document.createElement("span");
+        span.className = "tag" + (variant ? " tag-" + variant : "");
+        const dot = document.createElement("span");
+        dot.className = "tag-dot";
+        dot.setAttribute("aria-hidden", "true");
+        span.appendChild(dot);
+        span.appendChild(document.createTextNode(text));
+        return span;
+      }
+
+      function renderAuditIntegrity(integrity) {
+        if (!integrity) return;
+        const isValid = Boolean(integrity.valid);
+        const total = Number(integrity.total_entries || 0);
+        const lastHash = typeof integrity.last_hash === "string" ? integrity.last_hash : "";
+        const errorText = integrity.error || "Hash-chain verification failed.";
+
+        els.auditHeadHash.textContent = lastHash ? "head: " + lastHash.slice(0, 12) : "head: --";
+        els.auditHeadHash.title = lastHash ? "SHA-256 head: " + lastHash : "No audit head";
+        els.kpiAuditCount.textContent = formatNumber(total);
+
+        if (isValid) {
+          els.auditBadge.setAttribute("data-state", "verified");
+          els.auditBadgeText.textContent = "VERIFIED (" + total + ")";
+          els.kpiAuditState.textContent = "SHA-256 intact";
+          els.tamperBanner.classList.remove("visible");
+        } else {
+          els.auditBadge.setAttribute("data-state", "invalid");
+          els.auditBadgeText.textContent = "TAMPERED / MISSING";
+          els.kpiAuditState.textContent = "Integrity alert";
+          els.tamperBannerDetail.textContent =
+            errorText + " Verified entries before failure: " + total + ".";
+          els.tamperBanner.classList.add("visible");
+        }
+      }
+
+      function tickTtlCountdowns() {
+        const cells = document.querySelectorAll("[data-ttl-remaining]");
+        for (const cell of cells) {
+          const current = Number(cell.getAttribute("data-ttl-remaining"));
+          if (!Number.isFinite(current)) continue;
+          const next = Math.max(0, current - 1);
+          cell.setAttribute("data-ttl-remaining", String(next));
+          cell.textContent = "";
+          if (next <= 0) {
+            cell.appendChild(makeTag("EXPIRED", "err"));
+          } else {
+            const span = document.createElement("span");
+            span.className = "ttl-countdown" + (next < 900 ? " ttl-warn" : "");
+            span.textContent = formatCountdown(next);
+            cell.appendChild(span);
+          }
+        }
+      }
+
+      function renderOverview(data) {
+        els.dbBanner.classList.toggle("visible", !data.db_available);
+        renderAuditIntegrity(data.audit_integrity);
+
+        const q = data.quota || {};
+        const activeApps = Number(q.active_apps || 0);
+        const maxApps = Number(q.max_active_apps || 3);
+        const utilPct = Math.min(100, Math.max(0, Number(q.utilization_pct || 0)));
+
+        els.kpiQuotaValue.textContent = activeApps + " / " + maxApps;
+        els.kpiQuotaDetail.textContent = activeApps + " / " + maxApps + " active";
+        els.kpiQuotaPct.textContent = utilPct.toFixed(1) + "%";
+        els.quotaProgress.setAttribute("aria-valuenow", String(Math.round(utilPct)));
+        els.quotaBarFill.style.transform = "scaleX(" + (utilPct / 100).toFixed(4) + ")";
+        if (utilPct >= 100) {
+          els.quotaBarFill.setAttribute("data-level", "full");
+        } else if (utilPct >= 66) {
+          els.quotaBarFill.setAttribute("data-level", "warn");
+        } else {
+          els.quotaBarFill.removeAttribute("data-level");
+        }
+
+        const f = data.finops || {};
+        const hourly = Number(f.aks_hourly_usd || 0);
+        const budget = Number(f.monthly_budget_usd || 5.0);
+        els.kpiFinopsHourly.textContent = "$" + hourly.toFixed(3) + "/h";
+        els.kpiFinopsBudget.textContent = "Budget: $" + budget.toFixed(2) + "/mo";
+        els.kpiLlmUsd.textContent = "LLM: $" + Number(f.estimated_llm_usd || 0).toFixed(5);
+
+        els.kpiCacheRate.textContent = Number(f.cache_hit_rate_pct || 0).toFixed(1) + "%";
+        els.kpiCacheCounts.textContent =
+          formatNumber(f.cache_hits) + " / " + formatNumber(f.checks_total) + " cached";
+        els.kpiTokensTotal.textContent = formatNumber(f.total_tokens) + " tok";
+        els.kpiLlmCalls.textContent = formatNumber(f.llm_calls_total) + " LLM calls";
+
+        renderDeployments(data.deployments || []);
+        renderTickets(data.tickets || []);
+
+        els.lastUpdated.textContent = formatTimeOnly(data.generated_at);
+      }
+
+      function renderDeployments(deployments) {
+        els.deploymentsBody.textContent = "";
+        if (!deployments.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 8;
+          td.className = "empty-row";
+          td.textContent = "No Kubernetes namespace deployments recorded.";
+          tr.appendChild(td);
+          els.deploymentsBody.appendChild(tr);
+          return;
+        }
+
+        for (const dep of deployments) {
+          const tr = document.createElement("tr");
+          const isActive = dep.status === "active";
+
+          const tdApp = document.createElement("td");
+          const strongApp = document.createElement("strong");
+          strongApp.className = "mono";
+          strongApp.textContent = dep.app_name || "--";
+          tdApp.appendChild(strongApp);
+          tr.appendChild(tdApp);
+
+          const tdNs = document.createElement("td");
+          tdNs.className = "mono cell-nowrap cell-muted";
+          tdNs.textContent = dep.namespace || "--";
+          tr.appendChild(tdNs);
+
+          const tdEnv = document.createElement("td");
+          tdEnv.className = "mono cell-nowrap cell-muted";
+          tdEnv.textContent = dep.environment || "prod";
+          tr.appendChild(tdEnv);
+
+          const tdStatus = document.createElement("td");
+          tdStatus.appendChild(
+            isActive
+              ? makeTag("ACTIVE", "ok")
+              : makeTag(String(dep.status || "DESTROYED").toUpperCase(), "")
+          );
+          tr.appendChild(tdStatus);
+
+          const tdTtl = document.createElement("td");
+          tdTtl.className = "cell-nowrap";
+          if (!isActive || dep.remaining_seconds == null) {
+            tdTtl.className = "cell-muted cell-nowrap";
+            tdTtl.textContent = dep.ttl_hours != null ? dep.ttl_hours + "h policy" : "--";
+          } else {
+            const rem = Math.max(0, Number(dep.remaining_seconds));
+            tdTtl.setAttribute("data-ttl-remaining", String(rem));
+            if (dep.expired || rem <= 0) {
+              tdTtl.appendChild(makeTag("EXPIRED", "err"));
+            } else {
+              const span = document.createElement("span");
+              span.className = "ttl-countdown" + (rem < 900 ? " ttl-warn" : "");
+              span.textContent = formatCountdown(rem);
+              if (dep.expires_at) {
+                span.title = "Expires at " + dep.expires_at;
+              }
+              tdTtl.appendChild(span);
+            }
+          }
+          tr.appendChild(tdTtl);
+
+          const tdUrls = document.createElement("td");
+          tdUrls.className = "cell-nowrap";
+          const frontHref = safeHttpUrl(dep.front_url);
+          const apiHref = safeHttpUrl(dep.api_url);
+          if (frontHref || apiHref) {
+            if (frontHref) {
+              const a = document.createElement("a");
+              a.href = frontHref;
+              a.target = "_blank";
+              a.rel = "noopener noreferrer";
+              a.textContent = "Front";
+              tdUrls.appendChild(a);
+            }
+            if (frontHref && apiHref) {
+              tdUrls.appendChild(document.createTextNode(" / "));
+            }
+            if (apiHref) {
+              const a = document.createElement("a");
+              a.href = apiHref;
+              a.target = "_blank";
+              a.rel = "noopener noreferrer";
+              a.textContent = "API";
+              tdUrls.appendChild(a);
+            }
+          } else {
+            tdUrls.className = "cell-muted";
+            tdUrls.textContent = "--";
+          }
+          tr.appendChild(tdUrls);
+
+          const tdProbe = document.createElement("td");
+          tdProbe.className = "tabular cell-nowrap";
+          const probe = probeByApp[dep.app_name];
+          if (!isActive) {
+            tdProbe.className = "cell-muted";
+            tdProbe.textContent = "--";
+          } else if (!probe) {
+            tdProbe.appendChild(makeTag("IDLE", "info"));
+          } else if (probe.ok) {
+            tdProbe.appendChild(
+              makeTag(probe.status_code + " / " + Number(probe.latency_ms).toFixed(0) + "ms", "ok")
+            );
+          } else {
+            const errLabel = probe.status_code ? "HTTP " + probe.status_code : (probe.error || "DOWN");
+            tdProbe.appendChild(makeTag(errLabel, "err"));
+          }
+          tr.appendChild(tdProbe);
+
+          const tdTime = document.createElement("td");
+          tdTime.className = "mono tabular cell-nowrap cell-muted";
+          tdTime.textContent = formatUtcShort(dep.deployed_at);
+          tr.appendChild(tdTime);
+
+          els.deploymentsBody.appendChild(tr);
+        }
+      }
+
+      function ticketStatusTag(status) {
+        const s = String(status || "unknown").toLowerCase();
+        if (s === "deployed" || s === "done" || s === "completed") {
+          return makeTag(s.toUpperCase(), "ok");
+        }
+        if (s === "failed" || s === "rejected" || s === "rolled_back" || s === "circuit_open" || s === "error") {
+          return makeTag(s.toUpperCase(), "err");
+        }
+        if (
+          s === "analyzing" ||
+          s === "running" ||
+          s === "deploying" ||
+          s === "waiting_info" ||
+          s === "waiting_quota" ||
+          s === "clarification_needed"
+        ) {
+          return makeTag(s.toUpperCase(), "warn");
+        }
+        return makeTag(s.toUpperCase(), "info");
+      }
+
+      function renderTickets(tickets) {
+        els.ticketsCount.textContent = tickets.length + (tickets.length === 1 ? " ticket" : " tickets");
+        els.ticketsBody.textContent = "";
+
+        if (!tickets.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "empty-row";
+          td.textContent = "No tickets processed.";
+          tr.appendChild(td);
+          els.ticketsBody.appendChild(tr);
+          return;
+        }
+
+        for (const t of tickets) {
+          const tr = document.createElement("tr");
+
+          const tdId = document.createElement("td");
+          tdId.className = "mono tabular cell-nowrap";
+          tdId.textContent = "#" + String(t.issue_number);
+          tr.appendChild(tdId);
+
+          const tdStatus = document.createElement("td");
+          tdStatus.appendChild(ticketStatusTag(t.status));
+          tr.appendChild(tdStatus);
+
+          const tdApp = document.createElement("td");
+          tdApp.className = "mono";
+          tdApp.textContent = t.app_name || "--";
+          tr.appendChild(tdApp);
+
+          const tdCalls = document.createElement("td");
+          tdCalls.className = "mono tabular";
+          tdCalls.textContent = formatNumber(t.llm_calls);
+          tr.appendChild(tdCalls);
+
+          const tdTok = document.createElement("td");
+          tdTok.className = "mono tabular";
+          const totalTok = Number(t.prompt_tokens || 0) + Number(t.completion_tokens || 0);
+          tdTok.textContent = formatNumber(totalTok);
+          tdTok.title = "Prompt: " + formatNumber(t.prompt_tokens) + ", Completion: " + formatNumber(t.completion_tokens);
+          tr.appendChild(tdTok);
+
+          const tdUpd = document.createElement("td");
+          tdUpd.className = "mono tabular cell-nowrap cell-muted";
+          tdUpd.textContent = formatUtcShort(t.updated_at);
+          tr.appendChild(tdUpd);
+
+          els.ticketsBody.appendChild(tr);
+        }
+      }
+
+      function renderAuditStream(data) {
+        if (data.integrity) {
+          renderAuditIntegrity(data.integrity);
+        }
+
+        const entries = data.entries || [];
+        els.auditBody.textContent = "";
+
+        if (!entries.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 4;
+          td.className = "empty-row";
+          td.textContent = "No audit entries.";
+          tr.appendChild(td);
+          els.auditBody.appendChild(tr);
+          return;
+        }
+
+        for (const entry of entries) {
+          const tr = document.createElement("tr");
+
+          const tdTs = document.createElement("td");
+          tdTs.className = "mono tabular cell-nowrap cell-muted";
+          tdTs.textContent = formatTimeOnly(entry.ts);
+          tr.appendChild(tdTs);
+
+          const tdEvent = document.createElement("td");
+          const evName = String(entry.event || "unknown");
+          if (evName === "corrupt_entry") {
+            tdEvent.appendChild(makeTag("CORRUPT", "err"));
+          } else {
+            const evSpan = document.createElement("span");
+            evSpan.className = "mono";
+            evSpan.textContent = evName;
+            tdEvent.appendChild(evSpan);
+          }
+          tr.appendChild(tdEvent);
+
+          const tdIssue = document.createElement("td");
+          tdIssue.className = "mono tabular cell-nowrap cell-muted";
+          tdIssue.textContent = entry.issue_number != null ? "#" + String(entry.issue_number) : "--";
+          tr.appendChild(tdIssue);
+
+          const tdHash = document.createElement("td");
+          tdHash.className = "cell-nowrap";
+          const code = document.createElement("code");
+          code.className = "hash-code";
+          if (typeof entry.entry_hash === "string" && entry.entry_hash.length > 0) {
+            code.textContent = entry.entry_hash.slice(0, 10);
+            code.title = entry.entry_hash;
+          } else {
+            code.textContent = "unsigned";
+          }
+          tdHash.appendChild(code);
+          tr.appendChild(tdHash);
+
+          els.auditBody.appendChild(tr);
+        }
+      }
+
+      function setProbeButtonsDisabled(disabled) {
+        els.btnProbeNow.disabled = disabled;
+        els.btnProbeHeader.disabled = disabled;
+      }
+
+      async function fetchDashboardData() {
+        els.btnRefresh.disabled = true;
+        try {
+          const [overviewRes, auditRes] = await Promise.all([
+            fetch("/api/overview", { cache: "no-store" }),
+            fetch("/api/audit?limit=50", { cache: "no-store" }),
+          ]);
+          if (!overviewRes.ok || !auditRes.ok) {
+            throw new Error("Dashboard API returned non-200 status");
+          }
+          const [overviewData, auditData] = await Promise.all([
+            overviewRes.json(),
+            auditRes.json(),
+          ]);
+          renderOverview(overviewData);
+          renderAuditStream(auditData);
+          announce("Telemetry refreshed.");
+        } catch (_err) {
+          els.lastUpdated.textContent = "sync error";
+          announce("Failed to refresh telemetry.");
+        } finally {
+          els.btnRefresh.disabled = false;
+        }
+      }
+
+      async function runHealthProbe() {
+        setProbeButtonsDisabled(true);
+        els.probeSummary.textContent = "Probing...";
+        try {
+          const res = await fetch("/api/health-probe", { cache: "no-store" });
+          if (!res.ok) {
+            throw new Error("Probe request failed");
+          }
+          const data = await res.json();
+          probeByApp = Object.create(null);
+          let okCount = 0;
+          for (const item of data.results || []) {
+            probeByApp[item.app_name] = item;
+            if (item.ok) okCount += 1;
+          }
+          const total = Number(data.total_active || 0);
+          els.probeSummary.textContent =
+            total === 0
+              ? "0 active targets"
+              : okCount + "/" + total + " healthy (" + formatTimeOnly(data.checked_at) + ")";
+          announce("Health probe finished: " + okCount + " of " + total + " healthy.");
+          await fetchDashboardData();
+        } catch (_err) {
+          els.probeSummary.textContent = "Probe error";
+          announce("Health probe failed.");
+        } finally {
+          setProbeButtonsDisabled(false);
+        }
+      }
+
+      function scheduleAutoRefresh() {
+        if (refreshTimerId !== null) {
+          clearInterval(refreshTimerId);
+          refreshTimerId = null;
+        }
+        if (autoRefreshEnabled) {
+          refreshTimerId = setInterval(fetchDashboardData, AUTO_REFRESH_MS);
+        }
+      }
+
+      els.btnRefresh.addEventListener("click", fetchDashboardData);
+      els.btnProbeNow.addEventListener("click", runHealthProbe);
+      els.btnProbeHeader.addEventListener("click", runHealthProbe);
+      els.btnAutoRefresh.addEventListener("click", function () {
+        autoRefreshEnabled = !autoRefreshEnabled;
+        els.btnAutoRefresh.setAttribute("aria-pressed", String(autoRefreshEnabled));
+        els.autoRefreshLabel.textContent = autoRefreshEnabled ? "Auto 10s: ON" : "Auto 10s: OFF";
+        scheduleAutoRefresh();
+        announce(autoRefreshEnabled ? "Auto refresh enabled." : "Auto refresh paused.");
+      });
+
+      fetchDashboardData();
+      scheduleAutoRefresh();
+      setInterval(tickTtlCountdowns, TTL_TICK_MS);
+    })();
+  </script>
+</body>
+</html>
